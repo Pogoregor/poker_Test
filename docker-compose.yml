@@ -1,0 +1,82 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: poker_postgres
+    environment:
+      POSTGRES_USER: poker_user
+      POSTGRES_PASSWORD: poker_password
+      POSTGRES_DB: poker_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U poker_user -d poker_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: poker_backend
+    environment:
+      DATABASE_URL: postgresql://poker_user:poker_password@postgres:5432/poker_db
+      PORT: 3001
+      NODE_ENV: development
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+
+  telegram_app:
+    build:
+      context: ./telegram-app
+      dockerfile: Dockerfile
+    container_name: poker_telegram_app
+    environment:
+      VITE_API_URL: http://backend:3001/api
+      VITE_WS_URL: ws://backend:3001/tournament
+    ports:
+      - "3002:3002"
+    depends_on:
+      - backend
+
+  tv_client:
+    build:
+      context: ./tv-client
+      dockerfile: Dockerfile
+    container_name: poker_tv_client
+    environment:
+      VITE_API_URL: http://backend:3001/api
+      VITE_WS_URL: ws://backend:3001/tournament
+    ports:
+      - "3003:3003"
+    depends_on:
+      - backend
+
+  nginx:
+    image: nginx:alpine
+    container_name: poker_nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - static_files:/var/www/static
+    depends_on:
+      - backend
+      - telegram_app
+      - tv_client
+
+volumes:
+  postgres_data:
+  static_files:
